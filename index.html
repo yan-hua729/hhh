@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum‑scale=1.0, user‑scalable=no"/>
+<title>3D圣诞树</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{background:#020609;overflow:hidden}
+canvas{display:block;width:100vw;height:100vh;touch-action:none}
+.greet{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;color:#ffffff;font-size:6vw;pointer-events:none;opacity:0;font-family:system-ui}
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<div class="greet" id="g">Merry Christmas</div>
+<script>
+const canvas=document.getElementById('cv');
+const ctx=canvas.getContext('2d');
+const greetEl=document.getElementById('g');
+let WIDTH,HEIGHT,S,CX,CY,K;
+const BASE_W=1200,BASE_H=760;
+const FPS=60,BG=[2,6,9];
+const TURNS=5.4,STRANDS=3,STRAND_DOTS=640,TIERS=7;
+const FUZZ_DOTS=4000,GROUND_DOTS=2200,RING_COUNT=16,STARS=210;
+const AUTO_SPIN=1;
+const T_VORTEX=0.45,VORTEX_DUR=1.75,T_METEOR=2.3,T_IMPACT=3.5;
+const WHITE=[[255,255,255],[238,252,255],[206,244,252],[176,232,247],[146,212,240]];
+const TEAL=[[188,255,246],[140,246,236],[96,226,216],[60,196,192],[36,152,156]];
+const TR_H=420.0,TR_R=172.0;
+
+//权重随机工具
+function pick(arr,weights){
+    let sum=weights.reduce((a,b)=>a+b,0);
+    let r=Math.random()*sum;
+    let acc=0;
+    for(let i=0;i<arr.length;i++){
+        acc+=weights[i];
+        if(r<acc) return arr[i];
+    }
+    return arr[arr.length-1];
+}
+
+function layout(w,h){
+    WIDTH=w;HEIGHT=h;
+    S=Math.min(w/BASE_W,h/BASE_H);
+    CX=w/2;CY=h*0.5;
+    K=(h*0.60)/TR_H;
+}
+
+let pts=[];
+function add(x,y,z,size,color,app,dur){
+    pts.push({x,y,z,size,color,app,dur,rho:Math.hypot(x,z),phi:Math.atan2(z,x)});
+}
+
+function buildPoints(){
+    pts=[];
+    //螺旋光带
+    for(let sd=0;sd<STRANDS;sd++){
+        const ao=sd*2*Math.PI/STRANDS;
+        for(let i=0;i<STRAND_DOTS;i++){
+            const f=i/(STRAND_DOTS-1);
+            const base_r=TR_R*Math.pow(1-f,1.05);
+            const scallop=1.0+0.14*Math.sin(f*TURNS*TIERS*0.9);
+            const r=base_r*scallop;
+            const th=f*TURNS*2*Math.PI+ao;
+            const app=T_VORTEX+Math.random()*0.55;
+            const dur=VORTEX_DUR+(0.85+Math.random()*0.30);
+            add(Math.cos(th)*r,f*TR_H,Math.sin(th)*r,2.1,pick(WHITE.slice(0,3),[0.42,0.34,0.24]),app,dur);
+            add(Math.cos(th)*r*0.9,f*TR_H,Math.sin(th)*r*0.9,1.7,pick(WHITE.slice(1,4),[0.4,0.36,0.24]),app,dur);
+        }
+    }
+    //树身浮尘
+    for(let i=0;i<FUZZ_DOTS;i++){
+        const f=Math.pow(Math.random(),0.8);
+        const base_r=TR_R*Math.pow(1-f,1.05);
+        const r=base_r*(0.55+Math.random()*0.47);
+        const th=Math.random()*2*Math.PI;
+        add(Math.cos(th)*r,f*TR_H,Math.sin(th)*r,Math.random()>0.5?1.2:1.6,pick(WHITE.slice(1,4),[0.4,0.38,0.22]),T_VORTEX+Math.random()*0.7,VORTEX_DUR+(0.85+Math.random()*0.35));
+    }
+    //地面青绿星尘
+    for(let i=0;i<GROUND_DOTS;i++){
+        const ang=Math.random()*2*Math.PI;
+        const rad=Math.pow(Math.random(),0.45)*TR_R*3.6;
+        add(Math.cos(ang)*rad,-2,Math.sin(ang)*rad,Math.random()>0.5?1.2:1.6,pick(TEAL,[0.3,0.3,0.2,0.12,0.08]),0.15+(rad/(TR_R*3.6))*0.65,1.0);
+    }
+    //地面同心星环【修复权重5个】
+    for(let ring=0;ring<RING_COUNT;ring++){
+        const rad=TR_R*(0.55+ring*0.21);
+        const n=Math.floor(110+ring*34);
+        const app=0.18+(rad/(TR_R*3.6))*0.7;
+        for(let i=0;i<n;i++){
+            const ang=i/n*2*Math.PI+ring*0.42;
+            const jit=-1.5+Math.random()*3.0;
+            add(Math.cos(ang)*(rad+jit),-2,Math.sin(ang)*(rad+jit),Math.random()>0.5?1.2:1.6,pick(TEAL,[0.32,0.30,0.24,0.09,0.05]),app-0.06+Math.random()*0.12,1.15);
+        }
+    }
+}
+
+//星空
+let starList=[];
+function makeSky(){
+    starList=[];
+    for(let i=0;i<STARS;i++){
+        starList.push({
+            x:Math.random()*WIDTH,
+            y:Math.random()*HEIGHT*0.92,
+            r:Math.random()>0.7?2:1,
+            a:60+Math.random()*190
+        })
+    }
+}
+
+//3D旋转投影
+function project(x,y,z,yaw,pitch,zoom){
+    let cx=Math.cos(yaw),sx=Math.sin(yaw);
+    let cp=Math.cos(pitch),sp=Math.sin(pitch);
+    let x1=x*cx-z*sx;
+    let z1=x*sx+z*cx;
+    let y1=y*cp-z1*sp;
+    let z2=y*sp+z1*cp;
+    const scale=K*zoom*S;
+    const px=CX+x1*scale;
+    const py=CY-y1*scale;
+    return {px,py,z:z2};
+}
+
+let yaw=0.0,pitch=-0.32,zoom=1.0;
+let t=0.0,dt=1/60;
+let drag=false,lastX=0,lastY=0;
+
+//触摸鼠标拖拽
+canvas.onpointerdown=e=>{drag=true;lastX=e.clientX;lastY=e.clientY;};
+window.onpointermove=e=>{
+    if(!drag)return;
+    const dx=e.clientX-lastX;
+    const dy=e.clientY-lastY;
+    yaw+=dx*0.005;
+    pitch=Math.max(-0.8,Math.min(0.8,pitch-dy*0.005));
+    lastX=e.clientX;lastY=e.clientY;
+}
+window.onpointerup=()=>drag=false;
+canvas.onwheel=e=>{
+    e.preventDefault();
+    zoom*=e.deltaY>0?0.92:1.08;
+    zoom=Math.max(0.4,Math.min(2.2,zoom));
+}
+
+function resize(){
+    canvas.width=window.innerWidth;
+    canvas.height=window.innerHeight;
+    layout(canvas.width,canvas.height);
+    makeSky();
+}
+window.addEventListener('resize',resize);
+resize();
+buildPoints();
+
+function loop(){
+    dt=1/60;
+    t+=dt;
+    yaw+=dt*AUTO_SPIN*Math.min(1.0,t/2.0);
+    if(t<3.0) pitch=-0.32+0.20*(t/3.0);
+
+    ctx.fillStyle=`rgb(${BG[0]},${BG[1]},${BG[2]})`;
+    ctx.fillRect(0,0,WIDTH,HEIGHT);
+
+    //画星空
+    for(const s of starList){
+        ctx.fillStyle=`rgba(255,255,255,${s.a/255})`;
+        ctx.fillRect(s.x,s.y,s.r,s.r);
+    }
+
+    //渲染粒子
+    for(const p of pts){
+        const age=(t-p.app)/p.dur;
+        if(age<0||age>1) continue;
+        const pr=project(p.x,p.y,p.z,yaw,pitch,zoom);
+        const alpha=Math.min(1,age*1.2)*(1-age*0.05);
+        ctx.fillStyle=`rgba(${p.color[0]},${p.color[1]},${p.color[2]},${alpha})`;
+        const sz=p.size*S;
+        ctx.beginPath();
+        ctx.arc(pr.px,pr.py,sz,0,Math.PI*2);
+        ctx.fill();
+    }
+
+    if(t>T_IMPACT+1.2){
+        greetEl.style.opacity=Math.min(1,(t-T_IMPACT-1.2)*0.4);
+    }
+
+    requestAnimationFrame(loop);
+}
+loop();
+</script>
+</body>
+</html>
